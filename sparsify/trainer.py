@@ -192,7 +192,7 @@ class Trainer:
         self.final_k = self.cfg.sae.k
 
         self.best_loss = (
-            {name: float("inf") for name in self.local_hookpoints()}
+            {name: float("inf") for name in self.saes}
             if self.cfg.loss_fn == "fvu"
             else float("inf")
         )
@@ -210,7 +210,7 @@ class Trainer:
         for file in glob(f"{path}/rank_*_state.pt"):
             rank_state = torch.load(file, map_location=device, weights_only=True)
 
-            for k in self.local_hookpoints():
+            for k in self.saes:
                 if k in rank_state["num_tokens_since_fired"]:
                     self.num_tokens_since_fired[k] = rank_state[
                         "num_tokens_since_fired"
@@ -324,7 +324,7 @@ class Trainer:
         avg_ce = 0.0
         avg_kl = 0.0
         avg_losses = (
-            {name: float("inf") for name in self.local_hookpoints()}
+            {name: float("inf") for name in self.saes}
             if self.cfg.loss_fn == "fvu"
             else float("inf")
         )
