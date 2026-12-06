@@ -1,6 +1,19 @@
 # CHANGELOG
 
 
+## v1.3.5 (2026-12-06)
+
+### Bug Fixes
+
+- Match load_many's pattern against hookpoint names
+  ([`c2d9813`](https://github.com/EleutherAI/sparsify/commit/c2d9813b9ca15af8d38ec0e2f0e169b15725f999))
+
+load_many appended "/*" to pattern for snapshot_download and then reused the suffixed pattern to
+  filter the hookpoint folders, so no folder name ever matched and any pattern returned an empty
+  dict. Keep the "/*" suffix for the Hub download only and match folder names against pattern
+  itself.
+
+
 ## v1.3.4 (2026-12-06)
 
 ### Bug Fixes
