@@ -105,3 +105,40 @@ def test_hookpoint_names_do_not_collide(tmp_path):
     trainer.fit()
 
     assert forward_counts == {name: 1 for name in trainer.saes}
+
+
+def test_multi_seed_save_best(tmp_path):
+    model = make_model()
+    dataset = make_dataset()
+    cfg = make_config(
+        tmp_path, init_seeds=[0, 42], layers=[0, 1], save_best=True, save_every=1
+    )
+    trainer = Trainer(cfg, dataset, model)
+
+    # Used to raise KeyError: 'h.0/seed0', since best_loss was keyed by hookpoint
+    trainer.fit()
+
+    for name in trainer.saes:
+        assert trainer.best_loss[name] < float("inf"), f"{name} has no best loss"
+
+
+def test_multi_seed_load_state(tmp_path):
+    cfg = make_config(tmp_path, init_seeds=[0, 42], layers=[0, 1])
+    trainer = Trainer(cfg, make_dataset(), make_model())
+    trainer.fit()
+
+    # Give each SAE distinct dead-latent counters and best losses, then checkpoint
+    for i, (name, counts) in enumerate(trainer.num_tokens_since_fired.items()):
+        counts.copy_(torch.arange(counts.numel()) * (i + 1))
+        trainer.best_loss[name] = float(i)
+    trainer.save()
+
+    cfg = make_config(tmp_path, init_seeds=[0, 42], layers=[0, 1])
+    resumed = Trainer(cfg, make_dataset(), make_model())
+    resumed.load_state(str(tmp_path / "unnamed"))
+
+    for name, counts in trainer.num_tokens_since_fired.items():
+        assert torch.equal(
+            resumed.num_tokens_since_fired[name], counts
+        ), f"dead-latent counters for {name} were not restored"
+        assert resumed.best_loss[name] == trainer.best_loss[name]
