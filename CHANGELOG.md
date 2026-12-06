@@ -1,6 +1,20 @@
 # CHANGELOG
 
 
+## v1.3.4 (2026-12-06)
+
+### Bug Fixes
+
+- Key best_loss and resumed state by SAE name for multiple seeds
+  ([`c7ffea5`](https://github.com/EleutherAI/sparsify/commit/c7ffea51806f07f09923da07a0020854e3ffe2fd))
+
+With more than one init seed, SAEs are named "<hookpoint>/seed<N>", but best_loss and the initial
+  avg_losses were keyed by hookpoint, so save_best=True raised KeyError on the first save.
+  load_state looped over hookpoints too, so resuming a multi-seed run silently reset every SAE's
+  dead-latent counters (and best loss) to zero. Key all three by the names in self.saes, which equal
+  the hookpoints when there is one seed.
+
+
 ## v1.3.3 (2026-07-16)
 
 ### Bug Fixes
