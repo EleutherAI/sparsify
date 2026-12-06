@@ -84,11 +84,11 @@ class SparseCoder(nn.Module):
         pattern: str | None = None,
     ) -> dict[str, "SparseCoder"]:
         """Load sparse coders for multiple hookpoints on a single model and dataset."""
-        pattern = pattern + "/*" if pattern is not None else None
         if local:
             repo_path = Path(name)
         else:
-            repo_path = Path(snapshot_download(name, allow_patterns=pattern))
+            allow_patterns = pattern + "/*" if pattern is not None else None
+            repo_path = Path(snapshot_download(name, allow_patterns=allow_patterns))
 
         if layers is not None:
             return {
