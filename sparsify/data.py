@@ -18,7 +18,7 @@ def chunk_and_tokenize(
     tokenizer: PreTrainedTokenizerBase,
     *,
     format: str = "torch",
-    num_proc: int = cpu_count() // 2,
+    num_proc: int = max(1, cpu_count() // 2),
     text_key: str = "text",
     max_seq_len: int = 2048,
     return_final_batch: bool = False,
@@ -144,7 +144,8 @@ class MemmapDataset(TorchDataset):
     def select(self, rng: range) -> "MemmapDataset":
         """Select a subset of the dataset."""
         mmap = MemmapDataset.__new__(MemmapDataset)
-        mmap.mmap = self.mmap[rng.start : rng.stop]
+        stop = None if rng.step < 0 and rng.stop < 0 else rng.stop
+        mmap.mmap = self.mmap[rng.start : stop : rng.step]
         return mmap
 
     def shard(self, num_shards: int, shard_id: int) -> "MemmapDataset":
