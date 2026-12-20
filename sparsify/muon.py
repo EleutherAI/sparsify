@@ -88,6 +88,10 @@ class Muon(torch.optim.Optimizer):
 
         # Distributed Data Parallel (DDP) setup
         if dist.is_initialized() and ddp:
+            params = list(params)
+            if not params:
+                raise ValueError("optimizer got an empty parameter list")
+
             param_groups = []
 
             # Check that the user isn't doing some weird model parallelism
@@ -97,7 +101,7 @@ class Muon(torch.optim.Optimizer):
 
             # Group parameters by their device and number of elements. For each group,
             # we pre-allocate a buffer to store the updates from all ranks.
-            for size in {p.numel() for p in params}:
+            for size in sorted({p.numel() for p in params}):
                 b = torch.empty(
                     self.world_size, size, dtype=torch.bfloat16, device=device
                 )
@@ -113,15 +117,21 @@ class Muon(torch.optim.Optimizer):
             super().__init__(params, defaults)
 
     @torch.no_grad()
-    def step(self):
+    def step(self, closure=None):
+        loss = None
+        if closure is not None:
+            with torch.enable_grad():
+                loss = closure()
+
         for group in self.param_groups:
             params: list[Tensor] = group["params"]
 
-            # Apply decoupled weight decay to all parameters. This doesn't require any
-            # communication, since it's a simple element-wise operation.
+            # Apply decoupled weight decay to parameters with gradients. This doesn't
+            # require any communication, since it's a simple element-wise operation.
             if group["weight_decay"] > 0.0:
                 for p in params:
-                    p.mul_(1 - group["lr"] * group["weight_decay"])
+                    if p.grad is not None:
+                        p.mul_(1 - group["lr"] * group["weight_decay"])
 
             # These will be None / empty list if we're not using DDP
             update_buffer: Tensor | None = group.get("update_buffer", None)
@@ -147,20 +157,23 @@ class Muon(torch.optim.Optimizer):
                     state = self.state[p]
 
                     g = p.grad
-                    assert g is not None
+                    if g is None:
+                        if self.world_size == 1:
+                            continue
+                        g = torch.zeros_like(update_buffer_views[self.rank])
+                    else:
+                        # Apply momentum
+                        if beta > 0.0:
+                            if "exp_avg" not in state:
+                                state["exp_avg"] = torch.zeros_like(g)
 
-                    # Apply momentum
-                    if beta > 0.0:
-                        if "exp_avg" not in state:
-                            state["exp_avg"] = torch.zeros_like(g)
+                            buf: Tensor = state["exp_avg"].lerp_(g, 1 - beta)
+                            g = g.lerp_(buf, beta) if group["nesterov"] else buf
 
-                        buf: Tensor = state["exp_avg"].lerp_(g, 1 - beta)
-                        g = g.lerp_(buf, beta) if group["nesterov"] else buf
+                        if g.ndim == 4:  # for the case of conv filters
+                            g = g.view(len(g), -1)
 
-                    if g.ndim == 4:  # for the case of conv filters
-                        g = g.view(len(g), -1)
-
-                    g = quintic_newtonschulz(g, steps=group["ns_steps"])
+                        g = quintic_newtonschulz(g, steps=group["ns_steps"])
                 else:
                     g = update_buffer_views[self.rank]
 
@@ -175,7 +188,9 @@ class Muon(torch.optim.Optimizer):
                     params_world = params[i : i + self.world_size]
                 else:
                     scale = 0.2 * max(params[i].shape) ** 0.5
-                    params[i].add_(g, alpha=-group["lr"] * scale)
+                    params[i].add_(g.view_as(params[i]), alpha=-group["lr"] * scale)
 
             if self.world_size > 1:
                 update_prev()
+
+        return loss
