@@ -23,7 +23,9 @@ def embedding_bag_k(
         my_index = tl.load(indices_ptr + out_idx * bag_size + bag).to(tl.int64)
         my_scaling = tl.load(per_sample_weights + out_idx * bag_size + bag)
         my_weight = tl.load(
-            weight_ptr + tl.arange(0, dim_padded) + my_index * dim, mask=dim_mask
+            weight_ptr + tl.arange(0, dim_padded) + my_index * dim,
+            mask=dim_mask,
+            other=0.0,
         )
         out_value = out_value + my_weight.to(tl.float32) * my_scaling
     tl.store(
@@ -114,6 +116,7 @@ def aggregate_gradient_for_embedding_k(
         weight = tl.load(
             weight_ptr + embedding_id * dim + tl.arange(0, dim_padded),
             mask=dim_mask,
+            other=0.0,
         ).to(tl.float32)
         for idx in range(begin, end):
             output_indice_id = tl.load(reverse_mapping_ptr + idx).to(tl.int64)
@@ -121,7 +124,9 @@ def aggregate_gradient_for_embedding_k(
             output_indice_id % bag_size
             per_sample_w = tl.load(per_sample_weights_ptr + output_indice_id)
             gradient = tl.load(
-                gradient_ptr + batch_id * dim + tl.arange(0, dim_padded), mask=dim_mask
+                gradient_ptr + batch_id * dim + tl.arange(0, dim_padded),
+                mask=dim_mask,
+                other=0.0,
             ).to(tl.float32)
             weight_grad = weight_grad + per_sample_w * gradient
             per_sample_weights_grad = gradient * weight
