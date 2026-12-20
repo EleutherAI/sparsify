@@ -263,10 +263,11 @@ class SparseCoder(nn.Module):
         fvu = l2_loss / total_variance
 
         if self.cfg.multi_topk:
-            top_acts, top_indices = pre_acts.topk(4 * self.cfg.k, sorted=False)
-            sae_out = self.decode(top_acts, top_indices)
+            # Keep the names distinct from the top-k outputs returned below
+            multi_acts, multi_indices = pre_acts.topk(4 * self.cfg.k, sorted=False)
+            multi_out = self.decode(multi_acts, multi_indices)
 
-            multi_topk_fvu = (sae_out - y).pow(2).sum() / total_variance
+            multi_topk_fvu = (multi_out - y).pow(2).sum() / total_variance
         else:
             multi_topk_fvu = sae_out.new_tensor(0.0)
 
