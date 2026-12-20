@@ -505,9 +505,14 @@ class Trainer:
                     else self.saes
                 )
 
-            # Bookkeeping for dead feature detection
-            N = tokens_mask.sum().item()
-            num_tokens_in_step += N
+            # Bookkeeping for dead feature detection. Every sparse coder is trained
+            # on the tokens of all ranks, in both distributed modes: with DDP the
+            # gradients are averaged over the replicas, and with `distribute_modules`
+            # the activations are gathered from all ranks. Count the global tokens.
+            N = tokens_mask.sum()
+            if dist.is_initialized():
+                dist.all_reduce(N)
+            num_tokens_in_step += N.item()
 
             # Compute clean logits if using KL loss
             clean_probs = (
