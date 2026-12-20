@@ -15,6 +15,10 @@ class EncoderOutput(NamedTuple):
     """Activations before the top-k selection."""
 
 
+# Number of rows processed at a time in the dense part of the backward pass
+PREACTS_GRAD_BLOCK = 1024
+
+
 class FusedEncoder(torch.autograd.Function):
     @staticmethod
     def forward(
@@ -45,14 +49,25 @@ class FusedEncoder(torch.autograd.Function):
             raise ValueError(f"Unknown activation: {activation}")
 
         # Save tensors needed for the backward pass
-        ctx.save_for_backward(input, weight, bias, indices)
+        ctx.save_for_backward(input, weight, bias, indices, values)
         ctx.k = k
+
+        # Most steps only backpropagate through `values`. Don't allocate a dense
+        # (N, M) tensor of zeros for the gradient of `preacts` when it is unused.
+        ctx.set_materialize_grads(False)
         return values, indices, preacts
 
     @staticmethod
     def backward(ctx, grad_values, grad_indices, grad_preacts):
-        input, weight, bias, indices = ctx.saved_tensors
+        input, weight, bias, indices, values = ctx.saved_tensors
         grad_input = grad_weight = grad_bias = None
+
+        if grad_values is None:
+            grad_values = torch.zeros_like(values)
+
+        # The ReLU passes no gradient to a selected latent whose pre-activation
+        # was clipped to zero.
+        grad_values = grad_values * (values > 0)
 
         # --- Grad w.r.t. input ---
         if ctx.needs_input_grad[0]:
@@ -82,6 +97,28 @@ class FusedEncoder(torch.autograd.Function):
             grad_bias.index_add_(
                 0, indices.flatten(), grad_values.flatten().type_as(bias)
             )
+
+        # Losses computed from `preacts` (AuxK, Multi-TopK) select their latents
+        # outside of this function, so their gradient arrives as a dense (N, M)
+        # tensor. Walk the batch in blocks to bound the float32 temporary.
+        if grad_preacts is not None:
+            # `preacts` is not saved, since that would keep an (N, M) tensor alive
+            # on every step. Recompute its sign in the dtype of the forward pass.
+            fwd_weight = weight.type_as(grad_preacts)
+            fwd_bias = None if bias is None else bias.type_as(grad_preacts)
+
+            for start in range(0, len(input), PREACTS_GRAD_BLOCK):
+                rows = slice(start, start + PREACTS_GRAD_BLOCK)
+                x = input[rows]
+                active = F.linear(x.type_as(grad_preacts), fwd_weight, fwd_bias) > 0
+                grad = (grad_preacts[rows] * active).type_as(weight)
+
+                if grad_input is not None:
+                    grad_input[rows] += grad @ weight
+                if grad_weight is not None:
+                    grad_weight.addmm_(grad.mT, x.type_as(weight))
+                if grad_bias is not None:
+                    grad_bias += grad.sum(0).type_as(bias)
 
         # The k parameter is an int, so return None for its gradient.
         return grad_input, grad_weight, grad_bias, None, None
