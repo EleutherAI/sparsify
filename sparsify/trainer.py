@@ -314,7 +314,10 @@ class Trainer:
         tokens_mask: torch.Tensor
 
         acc_steps = self.cfg.grad_acc_steps * self.cfg.micro_acc_steps
-        denom = acc_steps * self.cfg.wandb_log_frequency
+
+        # The running averages below are reset after every optimizer step, so they
+        # only ever cover a single step, no matter how often we log to wandb
+        denom = acc_steps
         num_tokens_in_step = 0
 
         # For logging purposes
