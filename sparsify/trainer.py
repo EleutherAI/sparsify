@@ -135,8 +135,10 @@ class Trainer:
                     )
                 ]
             case "muon":
-                params = {p for sae in self.saes.values() for p in sae.parameters()}
-                muon_params = {p for p in params if p.ndim >= 2}
+                # Muon matches parameters across ranks by position, so order matters
+                params = [p for sae in self.saes.values() for p in sae.parameters()]
+                muon_params = [p for p in params if p.ndim >= 2]
+                adam_params = [p for p in params if p.ndim < 2]
                 lrs = [f"{cfg.lr or 2e-3:.2e}"]
 
                 self.optimizers = [
@@ -149,7 +151,7 @@ class Trainer:
                         # we're distributing modules across ranks
                         ddp=not cfg.distribute_modules,
                     ),
-                    torch.optim.Adam(params - muon_params, lr=cfg.lr or 2e-3),
+                    torch.optim.Adam(adam_params, lr=cfg.lr or 2e-3),
                 ]
                 self.lr_schedulers = [
                     get_linear_schedule_with_warmup(self.optimizers[0], 0, num_batches),
