@@ -509,12 +509,12 @@ class Trainer:
             N = tokens_mask.sum().item()
             num_tokens_in_step += N
 
-            # Compute clean logits if using KL loss
-            clean_probs = (
-                self.model(x).logits.softmax(dim=-1)
-                if self.cfg.loss_fn == "kl"
-                else None
-            )
+            # Compute clean log-probs if using KL loss
+            if self.cfg.loss_fn == "kl":
+                with torch.no_grad():
+                    clean_lps = self.model(x).logits.log_softmax(dim=-1)
+            else:
+                clean_lps = None
 
             # Forward pass on the model to get the next batch of activations
             handles = [
@@ -530,11 +530,17 @@ class Trainer:
 
                         avg_losses = avg_ce
                     case "kl":
+                        assert clean_lps is not None
                         dirty_lps = self.model(x).logits.log_softmax(dim=-1)
-                        kl = -torch.sum(clean_probs * dirty_lps, dim=-1).mean()
+                        kl = torch.nn.functional.kl_div(
+                            dirty_lps.flatten(0, 1),
+                            clean_lps.flatten(0, 1),
+                            log_target=True,
+                            reduction="batchmean",
+                        )
                         kl.div(acc_steps).backward()
 
-                        avg_kl += float(self.maybe_all_reduce(kl) / denom)
+                        avg_kl += float(self.maybe_all_reduce(kl.detach()) / denom)
                         avg_losses = avg_kl
                     case "fvu":
                         self.model(x)
